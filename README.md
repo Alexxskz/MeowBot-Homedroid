@@ -2,6 +2,10 @@
 
 Proyecto Yuki-Bot/MeowBot preparado desde el ZIP proporcionado, conservando sus comandos, plugins, stickers, funciones multimedia, conexión Baileys, grupos, economía, juegos y base SQLite.
 
+## Colaboración
+
+Consulta [CONTRIBUTING.md](CONTRIBUTING.md) para preparar el entorno, elegir rama, probar y enviar un Pull Request. La guía paso a paso para nuevos colaboradores está en [docs/GUIA_INCORPORACION.md](docs/GUIA_INCORPORACION.md); los ajustes de ramas y colaboradores están en [docs/CONFIGURACION_GITHUB.md](docs/CONFIGURACION_GITHUB.md). Las invitaciones y la protección de `main` deben configurarse desde GitHub por el propietario; no se concedieron permisos ni se cambiaron ajustes remotos.
+
 ## Homedroid
 
 El proyecto incluye un `Dockerfile` para Node.js 26 en Alpine, compatible con ARM64/musl. La imagen instala FFmpeg, FFprobe, `libstdc++` y `yt-dlp`, instala dependencias reproducibles con `npm ci` y arranca en modo QR.

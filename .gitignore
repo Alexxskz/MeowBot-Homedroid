@@ -14,7 +14,12 @@ dist/
 *.p12
 *.pfx
 *.key
+*.gpg
+*.asc
 .DS_Store
+local.properties
+.gradle/
+android/**/build/
 
 core/database.db
 core/database.db-shm
