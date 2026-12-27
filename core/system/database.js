@@ -121,6 +121,10 @@ export const defChat = {
   antipornoKick: 1,
   antipornoThreshold: 0.96,
   antipornoReviewThreshold: 0.75,
+  antifotonormal: 0,
+  antifotonormalMessage1: '',
+  antifotonormalMessage2: '',
+  antifotonormalMessage3: '',
   bounty: '{}',
   rolls: '{}'
 };
@@ -202,6 +206,10 @@ export function initDB() {
       antipornoKick BOOLEAN DEFAULT 1,
       antipornoThreshold REAL DEFAULT 0.96,
       antipornoReviewThreshold REAL DEFAULT 0.75,
+      antifotonormal BOOLEAN DEFAULT 0,
+      antifotonormalMessage1 TEXT DEFAULT '',
+      antifotonormalMessage2 TEXT DEFAULT '',
+      antifotonormalMessage3 TEXT DEFAULT '',
       rolls TEXT DEFAULT '{}'
     )`);
   db.exec(`
@@ -256,6 +264,27 @@ export function initDB() {
     )`);
   db.exec(`CREATE INDEX IF NOT EXISTS antiporno_incidents_by_user ON antiporno_incidents (chat_id, user_id, confirmed, created_at)`);
   db.exec(`CREATE INDEX IF NOT EXISTS antiporno_incidents_review_queue ON antiporno_incidents (chat_id, status, created_at)`);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS photo_normal_warnings (
+      chat_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      warnings INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (chat_id, user_id)
+    )`);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS photo_normal_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_id TEXT NOT NULL,
+      message_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('violation', 'review')),
+      warning_count INTEGER,
+      action TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      UNIQUE (chat_id, message_id)
+    )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS photo_normal_events_review_queue ON photo_normal_events (chat_id, status, created_at)`);
   cleanupAntipornoIncidents();
   if (!antipornoCleanupTimer) {
     antipornoCleanupTimer = setInterval(() => {
@@ -349,6 +378,89 @@ export function resolveAntipornoReview(chatId, incidentId, decision) {
 export function updateAntipornoIncidentAction(incidentId, action) {
   return stmt('UPDATE antiporno_incidents SET action = ? WHERE id = ?')
     .run(String(action).slice(0, 120), Math.trunc(Number(incidentId)));
+}
+
+export function recordPhotoNormalViolation(chatId, userId, messageId, createdAt = Date.now()) {
+  if (![chatId, userId, messageId].every(value => typeof value === 'string' && value.length > 0)) {
+    throw new TypeError('Faltan identificadores para registrar la infracción de fotografía.');
+  }
+  if (!Number.isFinite(createdAt)) throw new RangeError('La fecha de infracción no es válida.');
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (stmt('SELECT id FROM photo_normal_events WHERE chat_id = ? AND message_id = ?').get(chatId, messageId)) {
+      db.exec('COMMIT');
+      return null;
+    }
+    stmt(`
+      INSERT INTO photo_normal_warnings (chat_id, user_id, warnings, updated_at)
+      VALUES (?, ?, 1, ?)
+      ON CONFLICT(chat_id, user_id) DO UPDATE SET
+        warnings = MIN(photo_normal_warnings.warnings + 1, 3),
+        updated_at = excluded.updated_at
+    `).run(chatId, userId, Math.trunc(createdAt));
+    const warningCount = stmt('SELECT warnings FROM photo_normal_warnings WHERE chat_id = ? AND user_id = ?')
+      .get(chatId, userId).warnings;
+    stmt(`
+      INSERT INTO photo_normal_events
+        (chat_id, message_id, user_id, status, warning_count, action, created_at)
+      VALUES (?, ?, ?, 'violation', ?, 'processing', ?)
+    `).run(chatId, messageId, userId, warningCount, Math.trunc(createdAt));
+    db.exec('COMMIT');
+    return warningCount;
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch {}
+    throw error;
+  }
+}
+
+export function recordPhotoNormalReview(chatId, userId, messageId, createdAt = Date.now()) {
+  if (![chatId, userId, messageId].every(value => typeof value === 'string' && value.length > 0)) {
+    throw new TypeError('Faltan identificadores para registrar la revisión de fotografía.');
+  }
+  if (!Number.isFinite(createdAt)) throw new RangeError('La fecha de revisión no es válida.');
+  const result = stmt(`
+    INSERT OR IGNORE INTO photo_normal_events
+      (chat_id, message_id, user_id, status, warning_count, action, created_at)
+    VALUES (?, ?, ?, 'review', NULL, 'pending-review', ?)
+  `).run(chatId, messageId, userId, Math.trunc(createdAt));
+  return result.changes ? Number(result.lastInsertRowid) : null;
+}
+
+export function getPhotoNormalWarningCount(chatId, userId) {
+  return stmt('SELECT warnings FROM photo_normal_warnings WHERE chat_id = ? AND user_id = ?')
+    .get(String(chatId), String(userId))?.warnings ?? 0;
+}
+
+export function getPhotoNormalReviewQueue(chatId, limit = 10) {
+  const count = Math.max(1, Math.min(25, Math.trunc(Number(limit) || 10)));
+  return stmt(`
+    SELECT id, user_id, message_id, created_at
+    FROM photo_normal_events
+    WHERE chat_id = ? AND status = 'review'
+    ORDER BY created_at DESC
+    LIMIT ?
+  `).all(String(chatId), count);
+}
+
+export function getPhotoNormalReviewCount(chatId) {
+  return stmt('SELECT COUNT(*) AS total FROM photo_normal_events WHERE chat_id = ? AND status = \'review\'')
+    .get(String(chatId)).total;
+}
+
+export function updatePhotoNormalEventAction(chatId, messageId, action) {
+  return stmt('UPDATE photo_normal_events SET action = ? WHERE chat_id = ? AND message_id = ?')
+    .run(String(action).slice(0, 120), String(chatId), String(messageId));
+}
+
+export function resetPhotoNormalWarnings(chatId, userId) {
+  return stmt('DELETE FROM photo_normal_warnings WHERE chat_id = ? AND user_id = ?')
+    .run(String(chatId), String(userId)).changes;
+}
+
+export function resetAllPhotoNormalWarnings(chatId) {
+  return stmt('DELETE FROM photo_normal_warnings WHERE chat_id = ?')
+    .run(String(chatId)).changes;
 }
 
 export function getUser(id, opt = {}) {
@@ -765,7 +877,10 @@ export default {
   setSettings, getCharacter, setCharacter, getStickersPack, setStickersPack,
   deletedb, setCreate, clearCache, clearDB, db, getDisplayName,
   recordAntipornoIncident, getAntipornoStrikeCount, getAntipornoReviewQueue,
-  resolveAntipornoReview, updateAntipornoIncidentAction
+  resolveAntipornoReview, updateAntipornoIncidentAction,
+  recordPhotoNormalViolation, recordPhotoNormalReview, getPhotoNormalWarningCount,
+  getPhotoNormalReviewQueue, getPhotoNormalReviewCount, updatePhotoNormalEventAction,
+  resetPhotoNormalWarnings, resetAllPhotoNormalWarnings
 };
 
 export function getDisplayName(id, pushName = '') {

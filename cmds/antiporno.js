@@ -6,8 +6,12 @@ import {
   resolveAntipornoIncident,
   warmAntipornoClassifier
 } from '#system/antiporno';
+import { moderateIncomingPhoto } from '#system/photo-normal';
 
 export function before(options) {
+  void moderateIncomingPhoto(options).catch(error => {
+    console.error('[FOTONORMAL] Error al moderar una fotografía:', error?.message || error);
+  });
   moderateIncomingMessage(options);
 }
 

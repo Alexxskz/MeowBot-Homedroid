@@ -60,6 +60,23 @@ El clasificador no sube contenido a servicios externos ni guarda imágenes, text
 
 Las dependencias nuevas son `nsfwjs`, `@tensorflow/tfjs` y `buffer`. TensorFlow.js usa el backend CPU JavaScript, sin `tfjs-node`, Python ni compilación nativa; el modelo MobileNetV2 viene incluido en el paquete npm. FFmpeg ya se instala en la imagen Alpine y se utiliza para muestrear videos. El modelo es una herramienta de asistencia, no una garantía de detección; contenido mayor a 8 MiB o análisis que falle se informa a los administradores y no genera sanciones. Ejecuta `npm test` para comprobar las reglas y una clasificación real con una imagen sintética segura.
 
+## Regla de fotografías normales
+
+Cada grupo puede exigir que las fotografías se envíen mediante **Ver una vez**. La regla está desactivada por defecto y solo inspecciona la estructura del mensaje de Baileys: no descarga ni abre fotografías. Permite `viewOnceMessage`, `viewOnceMessageV2`, `viewOnceMessageV2Extension` y las marcas View Once conocidas; las estructuras ambiguas se envían a revisión privada de administradores, sin borrado ni sanción. Documentos, videos, stickers y GIF no se consideran fotografías normales.
+
+Comandos para administradores del grupo:
+
+```text
+.antifotonormal on|off|status
+.antifotonormal message <1|2|3> <texto|reset>
+.fotonormal warns @usuario
+.fotonormal reset @usuario
+.fotonormal resetall
+.fotonormal queue
+```
+
+Al activarla, el bot intenta eliminar cada foto normal, publica la advertencia correspondiente y guarda el contador por grupo y usuario en SQLite. La tercera infracción intenta expulsar al usuario solo de ese grupo. Los administradores están exentos; si el bot no tiene permisos o la acción falla, informa a los administradores en lugar de afirmar que eliminó o expulsó al miembro. Los textos pueden usar `{user}`, `{count}` y `{group}`. Los contadores sobreviven reinicios; `reset` y `resetall` no borran los identificadores ya procesados, por lo que repetir la entrega de un mismo mensaje no vuelve a sancionar. Mantén `/data` en almacenamiento persistente para conservar la base de datos.
+
 ## Canvas y stickers con sonido
 
 `canvas` solo se usaba en el generador de la portada por defecto; ese script ahora utiliza `@napi-rs/canvas`, que ya se empleaba en juegos y otros plugins. La dependencia `canvas` que requiere compilación con Python ya no es necesaria. El lockfile de `@napi-rs/canvas` incluye el paquete precompilado `linux-arm64-musl`, evitando compilar Canvas en Alpine.

@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { Worker } from 'node:worker_threads';
 import { downloadContentFromMessage } from 'baileys';
 import db from '#db';
+import { isPhotoNormalEnforced } from './moderation-coordination.js';
 import {
   analyzeText,
   assessPredictions,
@@ -298,6 +299,7 @@ async function enforceConfirmed(context, finding, strike, incidentId, messageKey
 }
 
 async function handleFinding(context, finding) {
+  if (isPhotoNormalEnforced(context.msg)) return;
   const latestChat = db.getChat(context.msg.chat);
   context.config = groupConfig(latestChat);
   if (!context.config.antiporno) return;
@@ -414,10 +416,12 @@ function mergeFindings(...findings) {
 }
 
 async function analyzeMedia(context) {
+  if (isPhotoNormalEnforced(context.msg)) return;
   if (!groupConfig(db.getChat(context.msg.chat)).antiporno) return;
   const downloaded = await readMedia(context.msg);
   let frames = [];
   try {
+    if (isPhotoNormalEnforced(context.msg)) return;
     frames = shouldSampleFrames(context.msg) ? await extractVideoFrames(downloaded) : [Buffer.from(downloaded)];
     const framePredictions = await classifierRequest('classify', frames);
     const visualFinding = assessPredictions(
@@ -474,7 +478,7 @@ function enqueueMedia(context) {
 
 export function moderateIncomingMessage(options) {
   const { msg, sock, isAdmins, isOwner } = options;
-  if (!msg?.isGroup || msg.isBot || msg.fromMe || !msg.key?.id || isAdmins || isOwner) return;
+  if (!msg?.isGroup || msg.isBot || msg.fromMe || !msg.key?.id || isAdmins || isOwner || isPhotoNormalEnforced(msg)) return;
 
   const context = createContext(options);
   if (!context.config.antiporno) return;
