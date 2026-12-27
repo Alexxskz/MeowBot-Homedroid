@@ -35,6 +35,31 @@ Requiere Node.js `>=22.13.0`, npm `>=10.9.4`, FFmpeg y FFprobe. En Windows, ejec
 
 `npm run check:runtime` comprueba la versión de Node.js, FFmpeg/FFprobe y los codificadores `libwebp_anim` y `libopus`; `npm start` lo ejecuta antes de iniciar el bot.
 
+## Moderación antipornografía por grupo
+
+La moderación está **desactivada por defecto**. Un administrador del grupo debe activar el bot como administrador y ejecutar `.antiporno on`. El comando carga NSFWJS MobileNetV2 localmente; si el modelo o sus dependencias no pueden iniciarse, el grupo permanece sin cambios. La configuración es independiente para cada grupo:
+
+```text
+.antiporno on|off|status
+.antiporno warn [on|off]
+.antiporno delete [on|off]
+.antiporno kick [on|off]
+.antiporno sanction2 warn|kick
+.antiporno warnmode group|private
+.antiporno threshold 0.85-0.995
+.antiporno review 0.50-0.90
+.antiporno queue
+.antiporno resolve <id> confirm|dismiss
+```
+
+El primer caso confirmado genera una advertencia; en el segundo se aplica la sanción configurada, y en el tercero se expulsa al usuario si la expulsión automática sigue activada. Los administradores pueden cambiar avisos, eliminación, canal de advertencia y sanciones. Los usuarios administradores no se someten a la moderación automática.
+
+Imágenes y stickers se clasifican localmente. Videos, GIF y stickers animados se muestrean en hasta cuatro fotogramas; el límite de descarga es 8 MiB. El análisis se ejecuta en un worker separado y la cola está limitada para no detener el procesamiento ordinario del bot. Los enlaces de una lista acotada de dominios explícitamente adultos se reconocen por el host. Las señales de texto y las imágenes sugestivas o con puntuación intermedia solo generan una revisión privada para los administradores: no se eliminan ni cuentan como infracción hasta que un administrador confirme la revisión. Las clases visuales `Porn`/`Hentai` solo se consideran confirmadas al superar el umbral automático del grupo; `Sexy`, arte ambiguo y fotografías neutrales nunca causan una expulsión automática por sí solos. Ningún puntaje de modelo garantiza que una imagen sea pornográfica; contenido médico, educativo, artístico y memes pueden causar falsos positivos, por lo que se recomienda mantener un umbral alto.
+
+El clasificador no sube contenido a servicios externos ni guarda imágenes, texto o copias de medios. La descarga se limita en memoria; videos se envían a FFmpeg por tuberías, sin archivos temporales. El registro SQLite conserva únicamente grupo, usuario, clase, puntaje, estado, acción y hora durante 90 días. Para una revisión pendiente se conserva también el identificador del mensaje y participante, solo para poder borrarlo si un administrador confirma el caso; esos identificadores se eliminan al resolverla y las revisiones pendientes caducan en 24 horas. `.antiporno queue` envía la lista a quien administra por mensaje privado; si la privacidad de WhatsApp bloquea el DM, el bot no publica la lista en el grupo.
+
+Las dependencias nuevas son `nsfwjs`, `@tensorflow/tfjs` y `buffer`. TensorFlow.js usa el backend CPU JavaScript, sin `tfjs-node`, Python ni compilación nativa; el modelo MobileNetV2 viene incluido en el paquete npm. FFmpeg ya se instala en la imagen Alpine y se utiliza para muestrear videos. El modelo es una herramienta de asistencia, no una garantía de detección; contenido mayor a 8 MiB o análisis que falle se informa a los administradores y no genera sanciones. Ejecuta `npm test` para comprobar las reglas y una clasificación real con una imagen sintética segura.
+
 ## Canvas y stickers con sonido
 
 `canvas` solo se usaba en el generador de la portada por defecto; ese script ahora utiliza `@napi-rs/canvas`, que ya se empleaba en juegos y otros plugins. La dependencia `canvas` que requiere compilación con Python ya no es necesaria. El lockfile de `@napi-rs/canvas` incluye el paquete precompilado `linux-arm64-musl`, evitando compilar Canvas en Alpine.
@@ -53,6 +78,7 @@ El ZIP incluye `lib/hasumiApi.js`, que inicia de forma opcional un servicio exte
 
 ```sh
 npm ci
+npm test
 npm run check:runtime
 npm start -- --qr
 ```

@@ -1,4 +1,7 @@
 import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
 
 const [major, minor] = process.versions.node.split('.').map(Number);
 if (major < 22 || (major === 22 && minor < 13)) {
@@ -18,6 +21,9 @@ function run(command, args) {
 }
 
 try {
+  for (const dependency of ['nsfwjs', '@tensorflow/tfjs']) {
+    require.resolve(dependency);
+  }
   run('ffprobe', ['-version']);
   const encoders = run('ffmpeg', ['-hide_banner', '-encoders']);
   for (const encoder of ['libwebp_anim', 'libopus']) {
@@ -25,7 +31,7 @@ try {
       throw new Error(`FFmpeg no incluye el codificador requerido ${encoder}.`);
     }
   }
-  console.log(`Runtime listo: Node.js ${process.versions.node}, FFmpeg, FFprobe, libwebp_anim y libopus.`);
+  console.log(`Runtime listo: Node.js ${process.versions.node}, clasificador NSFW local, FFmpeg, FFprobe, libwebp_anim y libopus.`);
 } catch (error) {
   console.error(`Runtime multimedia incompleto: ${error.message}`);
   process.exit(1);

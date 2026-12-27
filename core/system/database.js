@@ -18,6 +18,18 @@ function stmt(sql) {
   return stmts[sql];
 }
 
+let antipornoCleanupTimer;
+
+function cleanupAntipornoIncidents(now = Date.now()) {
+  stmt(`
+    UPDATE antiporno_incidents
+    SET status = 'expired', action = 'review-expired', message_id = NULL, participant_id = NULL
+    WHERE status = 'review' AND created_at < ?
+  `).run(now - 24 * 60 * 60 * 1000);
+  stmt('DELETE FROM antiporno_incidents WHERE created_at < ?')
+    .run(now - 90 * 24 * 60 * 60 * 1000);
+}
+
 class TtlCache {
   map = new Map();
   get(key) {
@@ -101,6 +113,14 @@ export const defChat = {
   antistatus: 0,
   antitoxic: 0,
   antispam: 0,
+  antiporno: 0,
+  antipornoDelete: 1,
+  antipornoWarn: 1,
+  antipornoWarnMode: 'group',
+  antipornoStrike2: 'warn',
+  antipornoKick: 1,
+  antipornoThreshold: 0.96,
+  antipornoReviewThreshold: 0.75,
   bounty: '{}',
   rolls: '{}'
 };
@@ -174,6 +194,14 @@ export function initDB() {
       primaryBot TEXT,
       antilinks BOOLEAN DEFAULT 1,
       antistatus BOOLEAN DEFAULT 0,
+      antiporno BOOLEAN DEFAULT 0,
+      antipornoDelete BOOLEAN DEFAULT 1,
+      antipornoWarn BOOLEAN DEFAULT 1,
+      antipornoWarnMode TEXT DEFAULT 'group',
+      antipornoStrike2 TEXT DEFAULT 'warn',
+      antipornoKick BOOLEAN DEFAULT 1,
+      antipornoThreshold REAL DEFAULT 0.96,
+      antipornoReviewThreshold REAL DEFAULT 0.75,
       rolls TEXT DEFAULT '{}'
     )`);
   db.exec(`
@@ -212,6 +240,115 @@ export function initDB() {
     )`);
   db.exec(`CREATE TABLE IF NOT EXISTS characters (id TEXT PRIMARY KEY, data TEXT)`);
   db.exec(`CREATE TABLE IF NOT EXISTS sticker_packs (id TEXT PRIMARY KEY, packs TEXT DEFAULT '[]')`);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS antiporno_incidents (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      message_id TEXT,
+      participant_id TEXT,
+      class_name TEXT NOT NULL,
+      score REAL NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('confirmed', 'review', 'dismissed', 'expired')),
+      confirmed BOOLEAN NOT NULL DEFAULT 0,
+      action TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS antiporno_incidents_by_user ON antiporno_incidents (chat_id, user_id, confirmed, created_at)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS antiporno_incidents_review_queue ON antiporno_incidents (chat_id, status, created_at)`);
+  cleanupAntipornoIncidents();
+  if (!antipornoCleanupTimer) {
+    antipornoCleanupTimer = setInterval(() => {
+      try {
+        cleanupAntipornoIncidents();
+      } catch (error) {
+        console.error('[DB antiporno cleanup error]', error);
+      }
+    }, 60 * 60 * 1000);
+    antipornoCleanupTimer.unref?.();
+  }
+}
+
+export function recordAntipornoIncident({
+  chatId,
+  userId,
+  messageId = null,
+  participantId = null,
+  className,
+  score,
+  status,
+  action,
+  createdAt = Date.now()
+}) {
+  if (!chatId || !userId || !className || !action) {
+    throw new TypeError('Faltan datos obligatorios del incidente antipornografía.');
+  }
+  if (!['confirmed', 'review'].includes(status)) {
+    throw new TypeError('Estado de incidente antipornografía inválido.');
+  }
+  if (!Number.isFinite(score) || score < 0 || score > 1) {
+    throw new RangeError('El puntaje del incidente debe estar entre 0 y 1.');
+  }
+  const result = stmt(`
+    INSERT INTO antiporno_incidents
+      (chat_id, user_id, message_id, participant_id, class_name, score, status, confirmed, action, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    String(chatId),
+    String(userId),
+    status === 'review' ? messageId : null,
+    status === 'review' ? participantId : null,
+    String(className).slice(0, 64),
+    score,
+    status,
+    status === 'confirmed' ? 1 : 0,
+    String(action).slice(0, 120),
+    Math.trunc(createdAt)
+  );
+  return Number(result.lastInsertRowid);
+}
+
+export function getAntipornoStrikeCount(chatId, userId, since = Date.now() - 90 * 24 * 60 * 60 * 1000) {
+  return stmt(`
+    SELECT COUNT(*) AS total
+    FROM antiporno_incidents
+    WHERE chat_id = ? AND user_id = ? AND confirmed = 1 AND created_at >= ?
+  `).get(String(chatId), String(userId), Math.trunc(since)).total;
+}
+
+export function getAntipornoReviewQueue(chatId, limit = 10) {
+  const count = Math.max(1, Math.min(25, Math.trunc(Number(limit) || 10)));
+  return stmt(`
+    SELECT id, user_id, class_name, score, created_at
+    FROM antiporno_incidents
+    WHERE chat_id = ? AND status = 'review'
+    ORDER BY created_at DESC
+    LIMIT ?
+  `).all(String(chatId), count);
+}
+
+export function resolveAntipornoReview(chatId, incidentId, decision) {
+  if (!['confirm', 'dismiss'].includes(decision)) {
+    throw new TypeError('La resolución debe ser confirm o dismiss.');
+  }
+  const incident = stmt(`
+    SELECT *
+    FROM antiporno_incidents
+    WHERE chat_id = ? AND id = ? AND status = 'review'
+  `).get(String(chatId), Math.trunc(Number(incidentId)));
+  if (!incident) return null;
+  const status = decision === 'confirm' ? 'confirmed' : 'dismissed';
+  stmt(`
+    UPDATE antiporno_incidents
+    SET status = ?, confirmed = ?, action = ?, message_id = NULL, participant_id = NULL
+    WHERE chat_id = ? AND id = ? AND status = 'review'
+  `).run(status, decision === 'confirm' ? 1 : 0, `admin-${decision}`, String(chatId), incident.id);
+  return incident;
+}
+
+export function updateAntipornoIncidentAction(incidentId, action) {
+  return stmt('UPDATE antiporno_incidents SET action = ? WHERE id = ?')
+    .run(String(action).slice(0, 120), Math.trunc(Number(incidentId)));
 }
 
 export function getUser(id, opt = {}) {
@@ -622,7 +759,14 @@ export function clearDB() {
 }
 
 
-export default { initDB, initCommandStats, recordCommandStart, recordCommandResult, getCommandStats, getUser, setUser, getChat, setChat, getChatUser, setChatUser, getSettings, setSettings, getCharacter, setCharacter, getStickersPack, setStickersPack, deletedb, setCreate, clearCache, clearDB, db, getDisplayName };
+export default {
+  initDB, initCommandStats, recordCommandStart, recordCommandResult, getCommandStats,
+  getUser, setUser, getChat, setChat, getChatUser, setChatUser, getSettings,
+  setSettings, getCharacter, setCharacter, getStickersPack, setStickersPack,
+  deletedb, setCreate, clearCache, clearDB, db, getDisplayName,
+  recordAntipornoIncident, getAntipornoStrikeCount, getAntipornoReviewQueue,
+  resolveAntipornoReview, updateAntipornoIncidentAction
+};
 
 export function getDisplayName(id, pushName = '') {
   const user = getUser(id);
