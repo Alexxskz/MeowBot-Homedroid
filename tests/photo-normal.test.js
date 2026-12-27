@@ -16,6 +16,7 @@ const photos = await import('../core/system/photo-normal.js');
 const coordinator = await import('../core/system/moderation-coordination.js');
 const antipornoPlugin = await import('../cmds/antiporno.js');
 const photoPlugin = (await import('../cmds/fotonormal.js')).default;
+const serializer = await import('../core/serialize.js');
 database.initDB();
 
 const groupA = 'photo-normal-a@g.us';
@@ -31,10 +32,19 @@ function makeOptions({
   messageId = `photo-${++messageSequence}`,
   message = normalPhoto,
   isAdmins = false,
-  isBotAdmins = true
+  isBotAdmins = true,
+  groupMetadata: providedGroupMetadata
 } = {}) {
   const sent = [];
   const kicks = [];
+  const groupMetadata = providedGroupMetadata || {
+    subject: group === groupA ? 'Grupo A' : 'Grupo B',
+    participants: [
+      { id: userId },
+      { id: admin, admin: 'admin' },
+      { id: '9999999999@s.whatsapp.net', admin: 'admin' }
+    ]
+  };
   const msg = {
     key: { id: messageId, remoteJid: group, participant: userId, fromMe: false },
     message,
@@ -52,6 +62,7 @@ function makeOptions({
   const sock = {
     user: { id: '9999999999@s.whatsapp.net' },
     sendMessage: async (jid, content) => sent.push({ jid, content }),
+    refreshGroupMetadata: async () => groupMetadata,
     groupParticipantsUpdate: async (chat, participants, action) => {
       kicks.push({ chat, participants, action });
       return participants.map(id => ({ id, status: '200' }));
@@ -63,10 +74,7 @@ function makeOptions({
       sock,
       isAdmins,
       isBotAdmins,
-      groupMetadata: {
-        subject: group === groupA ? 'Grupo A' : 'Grupo B',
-        participants: [{ id: admin, admin: 'admin' }]
-      }
+      groupMetadata
     },
     sent,
     kicks
@@ -100,6 +108,28 @@ test('Baileys image structures distinguish normal, view-once, and ambiguous phot
   ]) {
     assert.equal(photos.classifyPhotoMessage(message), 'not-photo');
   }
+});
+
+test('the Baileys metadata refresh bypasses cached group roles', async () => {
+  const chatId = 'metadata-refresh-test@g.us';
+  const staleMetadata = { participants: [{ id: '1111111111@s.whatsapp.net' }] };
+  const freshMetadata = { participants: [{ id: '2222222222@s.whatsapp.net', admin: 'admin' }] };
+  let metadataRequests = 0;
+  serializer.setCachedMeta(chatId, staleMetadata);
+  const sock = {
+    groupMetadata: async () => {
+      metadataRequests++;
+      return structuredClone(freshMetadata);
+    }
+  };
+  serializer.patchGroupMetadata(sock);
+  assert.equal(await sock.groupMetadata(chatId), staleMetadata);
+  assert.equal(metadataRequests, 0);
+  const refreshed = await sock.refreshGroupMetadata(chatId);
+  assert.equal(metadataRequests, 1);
+  assert.equal(refreshed.participants[0].admin, 'admin');
+  assert.equal(serializer.getCachedMeta(chatId), refreshed);
+  serializer.deleteCachedMeta(chatId);
 });
 
 test('the rule defaults off and ignores photos while disabled', async () => {
@@ -169,9 +199,21 @@ test('same-message deliveries do not duplicate warnings or removals', async () =
 });
 
 test('admins are exempt and ambiguous image wrappers are logged for review only', async () => {
-  const adminPhoto = makeOptions({ messageId: 'admin-photo', isAdmins: true });
-  assert.equal(await photos.moderateIncomingPhoto(adminPhoto.options), null);
+  const adminPhoto = makeOptions({
+    messageId: 'admin-photo',
+    isAdmins: false,
+    groupMetadata: {
+      subject: 'Grupo A',
+      participants: [
+        { id: user, admin: 'admin' },
+        { id: '9999999999@s.whatsapp.net', admin: 'admin' }
+      ]
+    }
+  });
+  const warningsBeforeAdminPhoto = database.getPhotoNormalWarningCount(groupA, user);
+  assert.equal(await photos.moderateIncomingPhoto(adminPhoto.options), 'exempt-admin');
   assert.equal(adminPhoto.sent.length, 0);
+  assert.equal(database.getPhotoNormalWarningCount(groupA, user), warningsBeforeAdminPhoto);
 
   const ambiguous = makeOptions({
     userId: '5555555555@s.whatsapp.net',
@@ -192,7 +234,14 @@ test('without bot permissions, the user is warned and admins are notified withou
     const incident = makeOptions({
       userId: noAdminUser,
       messageId: `missing-permissions-${index}`,
-      isBotAdmins: false
+      isBotAdmins: true,
+      groupMetadata: {
+        subject: 'Grupo A',
+        participants: [
+          { id: admin, admin: 'admin' },
+          { id: noAdminUser }
+        ]
+      }
     });
     assert.equal(await photos.moderateIncomingPhoto(incident.options), index);
     assert.equal(incident.sent.some(item => item.content?.delete), false);
@@ -202,6 +251,70 @@ test('without bot permissions, the user is warned and admins are notified withou
   }
   assert.equal(database.getPhotoNormalWarningCount(groupA, noAdminUser), 3);
   assert.ok(third.sent.some(item => item.jid === admin && /no tiene permisos para expulsarlo/.test(item.content?.text || '')));
+});
+
+test('current per-group roles override stale role flags, and the bot account is exempt', async () => {
+  const roleUser = '5555555557@s.whatsapp.net';
+  database.getChat(groupA);
+  database.setChat(groupA, 'antifotonormal', 1);
+  database.getChat(groupB);
+  database.setChat(groupB, 'antifotonormal', 1);
+
+  const demoted = makeOptions({
+    group: groupA,
+    userId: roleUser,
+    messageId: 'current-member',
+    isAdmins: true
+  });
+  demoted.options.sock.refreshGroupMetadata = async () => ({
+    subject: 'Grupo A',
+    participants: [
+      { id: roleUser },
+      { id: '9999999999@s.whatsapp.net', admin: 'admin' }
+    ]
+  });
+  assert.equal(await photos.moderateIncomingPhoto(demoted.options), 1);
+  assert.equal(database.getPhotoNormalWarningCount(groupA, roleUser), 1);
+
+  const promoted = makeOptions({
+    group: groupB,
+    userId: roleUser,
+    messageId: 'current-superadmin',
+    isAdmins: false,
+    groupMetadata: {
+      subject: 'Grupo B',
+      participants: [
+        { id: roleUser, admin: 'superadmin' },
+        { id: '9999999999@s.whatsapp.net', admin: 'admin' }
+      ]
+    }
+  });
+  assert.equal(await photos.moderateIncomingPhoto(promoted.options), 'exempt-admin');
+  assert.equal(database.getPhotoNormalWarningCount(groupB, roleUser), 0);
+  assert.equal(database.getPhotoNormalWarningCount(groupA, roleUser), 1);
+
+  const botMessage = makeOptions({
+    userId: '9999999999@s.whatsapp.net',
+    messageId: 'bot-is-exempt',
+    groupMetadata: { subject: 'Grupo A', participants: [{ id: admin, admin: 'admin' }] }
+  });
+  assert.equal(await photos.moderateIncomingPhoto(botMessage.options), 'exempt-bot');
+  assert.equal(database.getPhotoNormalWarningCount(groupA, '9999999999@s.whatsapp.net'), 0);
+});
+
+test('a current-role lookup failure skips moderation instead of trusting stale role data', async () => {
+  const unverifiedUser = '6666666667@s.whatsapp.net';
+  const incident = makeOptions({
+    userId: unverifiedUser,
+    messageId: 'unverified-role',
+    isAdmins: false
+  });
+  incident.options.sock.refreshGroupMetadata = async () => {
+    throw new Error('metadata unavailable');
+  };
+  assert.equal(await photos.moderateIncomingPhoto(incident.options), 'role-unverified');
+  assert.equal(database.getPhotoNormalWarningCount(groupA, unverifiedUser), 0);
+  assert.equal(incident.sent.length, 0);
 });
 
 test('a rejected group removal is recorded as failed and reported to admins', async () => {
@@ -270,7 +383,7 @@ test('photo enforcement is coordinated with antiporno to avoid duplicate actions
   database.setChat(groupA, 'antiporno', 1);
   const incident = makeOptions({ messageId: 'shared-moderation-photo' });
   incident.options.isOwner = false;
-  antipornoPlugin.before(incident.options);
+  await antipornoPlugin.before(incident.options);
   assert.equal(coordinator.isPhotoNormalEnforced(incident.options.msg), true);
   assert.equal((await import('../core/system/antiporno.js')).getAntipornoQueueLength(), 0);
   await new Promise(resolve => setImmediate(resolve));

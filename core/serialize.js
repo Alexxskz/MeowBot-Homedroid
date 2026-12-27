@@ -198,15 +198,18 @@ function patchGroupMetadata(sock) {
   if (sock.groupMetadataPatched) return;
   sock.groupMetadataPatched = true;
   const orig = sock.groupMetadata.bind(sock);
+  sock.refreshGroupMetadata = async (jid) => {
+    const meta = await orig(jid);
+    if (!meta?.participants) return meta;
+    meta.participants = resolveParticipants(meta.participants, sock);
+    setCachedMeta(jid, meta);
+    return meta;
+  };
   sock.groupMetadata = async (jid) => {
     try {
       const cached = getCachedMeta(jid);
       if (cached) return cached;
-      const meta = await orig(jid);
-      if (!meta?.participants) return meta;
-      meta.participants = resolveParticipants(meta.participants, sock);
-      setCachedMeta(jid, meta);
-      return meta;
+      return await sock.refreshGroupMetadata(jid);
     } catch (e) {
       console.error('groupMetadata:', e);
       return { participants: [] };

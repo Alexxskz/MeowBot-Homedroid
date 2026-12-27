@@ -1,4 +1,5 @@
 import db from '#db';
+import { normalizeJid } from '#serialize';
 import { markPhotoNormalEnforced } from './moderation-coordination.js';
 
 const VIEW_ONCE_WRAPPERS = new Set([
@@ -78,8 +79,78 @@ export function classifyPhotoMessage(message, messageType = '') {
   return String(messageType).toLowerCase() === 'imagemessage' ? 'review' : 'not-photo';
 }
 
+function mayContainPhoto(msg) {
+  const type = String(msg.type || '').toLowerCase();
+  return type === 'imagemessage' ||
+    VIEW_ONCE_WRAPPERS.has(type) ||
+    containsImageMessage(msg.message);
+}
+
 function displayUser(userId) {
   return String(userId || '').split('@')[0].split(':')[0];
+}
+
+function jidAliases(jids, sock) {
+  const aliases = new Set();
+  for (const jid of jids) {
+    if (typeof jid !== 'string') continue;
+    const normalized = normalizeJid(jid);
+    if (!normalized) continue;
+    aliases.add(normalized);
+    if (normalized.endsWith('@lid') && typeof sock?.findJidByLid === 'function') {
+      try {
+        const resolved = sock.findJidByLid(normalized);
+        const resolvedJid = typeof resolved === 'string' ? normalizeJid(resolved) : null;
+        if (resolvedJid) aliases.add(resolvedJid);
+      } catch {}
+    }
+  }
+  return aliases;
+}
+
+function participantJids(participant) {
+  return [
+    participant?.id,
+    participant?.lid,
+    participant?.phoneNumber,
+    participant?.jid,
+    participant?.phoneNumberAlt
+  ];
+}
+
+function findGroupParticipant(groupMetadata, jids, sock) {
+  const identities = jidAliases(jids, sock);
+  return groupMetadata.participants.find(participant =>
+    [...jidAliases(participantJids(participant), sock)].some(jid => identities.has(jid))
+  );
+}
+
+function isGroupAdmin(participant) {
+  return participant?.admin === 'admin' || participant?.admin === 'superadmin';
+}
+
+function isBotMessage(msg, sock) {
+  const senderJids = [msg.sender, msg.key?.participant, msg.key?.participantAlt];
+  const botJids = [sock?.user?.id, sock?.user?.lid];
+  const senderAliases = jidAliases(senderJids, sock);
+  return [...jidAliases(botJids, sock)].some(jid => senderAliases.has(jid));
+}
+
+async function getCurrentGroupMetadata(sock, groupJid) {
+  if (typeof sock?.refreshGroupMetadata !== 'function') {
+    console.warn('[FOTONORMAL] No hay una consulta de metadatos sin caché; se omitió la moderación.');
+    return null;
+  }
+  try {
+    const groupMetadata = await sock.refreshGroupMetadata(groupJid);
+    if (!Array.isArray(groupMetadata?.participants)) {
+      throw new TypeError('Baileys no devolvió la lista actual de participantes.');
+    }
+    return groupMetadata;
+  } catch (error) {
+    console.warn('[FOTONORMAL] No se pudo verificar el rol actual; se omitió la moderación:', error?.message || error);
+    return null;
+  }
 }
 
 function getAdminJids(groupMetadata, sock) {
@@ -220,37 +291,58 @@ async function enforceViolation(context, warningCount) {
   return actions;
 }
 
-function createContext(options, chat) {
+function createContext(options, chat, groupMetadata, isBotAdmins, userId) {
   return {
     ...options,
     chat,
-    userId: options.userId || options.msg.sender,
-    isBotAdmins: Boolean(options.isBotAdmins)
+    groupMetadata,
+    userId,
+    isBotAdmins
   };
 }
 
 export async function moderateIncomingPhoto(options) {
-  const { msg, isAdmins, sock } = options || {};
+  const { msg, sock } = options || {};
   if (!msg?.isGroup ||
       !msg.chat?.endsWith('@g.us') ||
       msg.isBot ||
       msg.fromMe ||
       msg.key?.fromMe ||
       msg.key?.remoteJid === 'status@broadcast' ||
-      !msg.key?.id ||
-      isAdmins) {
+      !msg.key?.id) {
     return null;
   }
 
+  const userId = msg.sender || msg.key.participant;
+  if (typeof userId !== 'string' || !userId) return null;
+  if (isBotMessage(msg, sock)) return 'exempt-bot';
+
   const chat = db.getChat(msg.chat);
   if (Number(chat.antifotonormal) !== 1) return null;
+  if (!mayContainPhoto(msg)) return null;
+
+  const groupMetadata = await getCurrentGroupMetadata(sock, msg.chat);
+  if (!groupMetadata) return 'role-unverified';
+  const senderParticipant = findGroupParticipant(
+    groupMetadata,
+    [userId, msg.key.participant, msg.key.participantAlt],
+    sock
+  );
+  if (!senderParticipant) {
+    console.warn('[FOTONORMAL] El remitente no aparece en los metadatos actuales del grupo; se omitió la moderación.');
+    return 'role-unverified';
+  }
+  if (isGroupAdmin(senderParticipant)) return 'exempt-admin';
 
   const kind = classifyPhotoMessage(msg.message, msg.type);
   if (kind === 'not-photo' || kind === 'view-once') return kind;
 
-  const userId = msg.sender || msg.key.participant;
-  if (typeof userId !== 'string' || !userId) return null;
-  const context = createContext({ ...options, userId }, chat);
+  const botParticipant = findGroupParticipant(
+    groupMetadata,
+    [sock?.user?.id, sock?.user?.lid],
+    sock
+  );
+  const context = createContext({ ...options, userId }, chat, groupMetadata, isGroupAdmin(botParticipant), userId);
 
   if (kind === 'review') {
     const reviewId = db.recordPhotoNormalReview(msg.chat, userId, msg.key.id);
