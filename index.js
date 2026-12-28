@@ -24,10 +24,6 @@ const log = {
   error: (msg) => console.log(chalk.bgRed.white.bold(`ERROR`), chalk.redBright(msg))
 };
 
-let phoneNumber = "";
-let phoneInput = "";
-const methodCodeQR = process.argv.includes("--qr");
-const methodCode = process.argv.includes("code");
 function normalizePhone(input) {
   let s = String(input).replace(/\D/g, '');
   if (!s) return '';
@@ -35,8 +31,15 @@ function normalizePhone(input) {
   if (s.length === 10 && s.startsWith('3')) s = '57' + s;
   if (s.startsWith('52') && !s.startsWith('521') && s.length >= 12) s = '521' + s.slice(2);
   if (s.startsWith('54') && !s.startsWith('549') && s.length >= 11) s = '549' + s.slice(2);
-  return s;
+  return /^\d{8,15}$/.test(s) ? s : '';
 }
+
+const configuredPhoneNumber = process.env.WHATSAPP_PHONE_NUMBER?.trim() || "";
+let phoneNumber = normalizePhone(configuredPhoneNumber);
+let phoneInput = "";
+const methodCodeQR = process.argv.includes("--qr");
+const methodPairingCode = process.argv.includes("--pairing-code");
+const methodCode = process.argv.includes("code") || methodPairingCode;
 
 const { say } = cfonts
 console.log(chalk.gray('\n❀ Iniciando...'))
@@ -121,12 +124,20 @@ function clearSession() {
 let opcion;
 if (methodCodeQR) {
   opcion = "1";
-} else if (methodCode) {
+} else if (methodCode || (configuredPhoneNumber && !fs.existsSync("./Sessions/Owner/creds.json"))) {
   opcion = "2";
   if (!phoneNumber) {
+    if (methodPairingCode || configuredPhoneNumber) {
+      console.error(chalk.red("WHATSAPP_PHONE_NUMBER no es válido. Usa de 8 a 15 dígitos con código de país."));
+      process.exit(1);
+    }
     console.log(chalk.bold.redBright(`\nPor favor, Ingrese el número de WhatsApp.\n${chalk.bold.yellowBright("Ejemplo: +57301******")}\n${chalk.bold.magentaBright('---> ')}`));
     phoneInput = readlineSync.question("");
     phoneNumber = normalizePhone(phoneInput);
+    if (!phoneNumber) {
+      console.error(chalk.red("Número no válido. Usa de 8 a 15 dígitos con código de país."));
+      process.exit(1);
+    }
   }
 } else if (!fs.existsSync("./Sessions/Owner/creds.json")) {
   opcion = readlineSync.question(chalk.bold.white("\nSeleccione una opción:\n") + chalk.blueBright("1. Con código QR\n") + chalk.cyan("2. Con código de texto de 8 dígitos\n--> "));
@@ -138,6 +149,10 @@ if (methodCodeQR) {
     console.log(chalk.bold.redBright(`\nPor favor, Ingrese el número de WhatsApp.\n${chalk.bold.yellowBright("Ejemplo: +57301******")}\n${chalk.bold.magentaBright('---> ')}`));
     phoneInput = readlineSync.question("");
     phoneNumber = normalizePhone(phoneInput);
+    if (!phoneNumber) {
+      console.error(chalk.red("Número no válido. Usa de 8 a 15 dígitos con código de país."));
+      process.exit(1);
+    }
   }
 }
 

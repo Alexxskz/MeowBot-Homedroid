@@ -31,9 +31,13 @@ Escanea el QR que aparece en los registros. Mantén ambos volúmenes al actualiz
 
 ## Instalación local
 
-Requiere Node.js `>=22.13.0`, npm `>=10.9.4`, FFmpeg y FFprobe. En Windows, ejecuta `INSTALAR_YUKI_WINDOWS.bat` y después `INICIAR_YUKI_WINDOWS.bat`. En Termux, ejecuta `bash scripts/setup-termux.sh` desde la carpeta del repositorio. El script instala Node.js LTS y FFmpeg con `pkg`, instala las dependencias bloqueadas con `npm ci` y comprueba el runtime; no inicia el bot. Cuando quieras vincularlo, ejecuta `npm start -- --qr`.
+Requiere Node.js `>=22.13.0`, npm `>=10.9.4`, FFmpeg y FFprobe. En Windows, ejecuta `INSTALAR_YUKI_WINDOWS.bat` y después `INICIAR_YUKI_WINDOWS.bat`. En Termux, ejecuta `bash setup-termux.sh` desde la carpeta del repositorio. El script instala Node.js LTS y FFmpeg con `pkg`, instala las dependencias bloqueadas con `npm ci` y comprueba el runtime; no inicia el bot. Para el primer enlace mediante código, configura `WHATSAPP_PHONE_NUMBER` con tu número internacional y ejecuta `npm start -- --pairing-code`; también puedes usar `npm start -- --qr`. El número se lee del entorno y no se guarda en el repositorio.
+
+En Termux puedes conservar la variable para nuevas sesiones añadiendo `export WHATSAPP_PHONE_NUMBER="TU_NUMERO_INTERNACIONAL"` a `~/.bashrc` y luego ejecutando `source ~/.bashrc`. En el primer enlace, abre WhatsApp en ese teléfono, ve a **Dispositivos vinculados > Vincular un dispositivo > Vincular con el número de teléfono** e introduce el código que muestra el bot. El enlace requiere esa confirmación en WhatsApp; el script no puede vincular la cuenta por sí solo.
 
 La disponibilidad y compatibilidad de los paquetes nativos de npm en Android/Termux no está validada. Si la instalación o la comprobación del runtime falla, el script muestra el error y se detiene; no cambia el lockfile ni intenta compilar o sustituir módulos nativos.
+
+Para descargar nuevas versiones de este repositorio en Termux, ejecuta `bash update-termux.sh` desde la carpeta del proyecto. Requiere un clon Git con una rama remota configurada; detén el bot primero. El actualizador aplica únicamente avances fast-forward y se detiene si encuentra cambios locales para evitar sobrescribirlos. Después instala las dependencias bloqueadas con `npm ci` y comprueba el runtime; no inicia el bot. Si es el primer enlace, configura `WHATSAPP_PHONE_NUMBER` y ejecuta `npm start -- --pairing-code`; también puedes elegir `npm start -- --qr`. Con una sesión ya vinculada, basta con ejecutar `npm start`.
 
 `npm run check:runtime` comprueba la versión de Node.js, FFmpeg/FFprobe y los codificadores `libwebp_anim` y `libopus`; `npm start` lo ejecuta antes de iniciar el bot.
 

@@ -13,10 +13,26 @@ if ! command -v pkg >/dev/null 2>&1; then
 fi
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 
-if [[ ! -f "$PROJECT_ROOT/package.json" || ! -f "$PROJECT_ROOT/package-lock.json" ]]; then
-  printf '%s\n' "Error: no se encontraron package.json y package-lock.json en la raíz del proyecto." >&2
+find_project_root() {
+  local start_dir candidate parent
+  for start_dir in "$SCRIPT_DIR" "$PWD"; do
+    candidate="$(cd -- "$start_dir" && pwd)"
+    while :; do
+      if [[ -f "$candidate/package.json" && -f "$candidate/package-lock.json" ]]; then
+        printf '%s\n' "$candidate"
+        return 0
+      fi
+      parent="$(dirname -- "$candidate")"
+      [[ "$parent" == "$candidate" ]] && break
+      candidate="$parent"
+    done
+  done
+  return 1
+}
+
+if ! PROJECT_ROOT="$(find_project_root)"; then
+  printf '%s\n' "Error: no se encontraron package.json y package-lock.json. Ejecuta el script desde el clon completo del repositorio." >&2
   exit 1
 fi
 
@@ -40,5 +56,6 @@ printf '%s\n' "Comprobando los requisitos de runtime..."
 npm run check:runtime
 
 printf '\n%s\n' "Preparación completada. El bot no se ha iniciado."
-printf '%s\n' "Cuando quieras iniciarlo, ejecuta: npm start -- --qr"
+printf '%s\n' "Para vincular con código: configura WHATSAPP_PHONE_NUMBER y ejecuta npm start -- --pairing-code."
+printf '%s\n' "También puedes iniciar con QR: npm start -- --qr"
 printf '%s\n' "Aviso: la compatibilidad de las dependencias nativas de npm con Android/Termux no está validada."
