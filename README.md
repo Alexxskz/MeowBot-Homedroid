@@ -31,7 +31,9 @@ Escanea el QR que aparece en los registros. Mantén ambos volúmenes al actualiz
 
 ## Instalación local
 
-Requiere Node.js `>=22.13.0`, npm `>=10.9.4`, FFmpeg y FFprobe. En Windows, ejecuta `INSTALAR_YUKI_WINDOWS.bat` y después `INICIAR_YUKI_WINDOWS.bat`. En Termux, instala Node.js y FFmpeg con el gestor de paquetes del dispositivo, ejecuta `npm ci` y luego `npm start -- --qr`.
+Requiere Node.js `>=22.13.0`, npm `>=10.9.4`, FFmpeg y FFprobe. En Windows, ejecuta `INSTALAR_YUKI_WINDOWS.bat` y después `INICIAR_YUKI_WINDOWS.bat`. En Termux, ejecuta `bash scripts/setup-termux.sh` desde la carpeta del repositorio. El script instala Node.js LTS y FFmpeg con `pkg`, instala las dependencias bloqueadas con `npm ci` y comprueba el runtime; no inicia el bot. Cuando quieras vincularlo, ejecuta `npm start -- --qr`.
+
+La disponibilidad y compatibilidad de los paquetes nativos de npm en Android/Termux no está validada. Si la instalación o la comprobación del runtime falla, el script muestra el error y se detiene; no cambia el lockfile ni intenta compilar o sustituir módulos nativos.
 
 `npm run check:runtime` comprueba la versión de Node.js, FFmpeg/FFprobe y los codificadores `libwebp_anim` y `libopus`; `npm start` lo ejecuta antes de iniciar el bot.
 
